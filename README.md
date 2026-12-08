@@ -1,248 +1,297 @@
-# Détection d'anomalies routières — RoadAnomaly
 
-Projet du module **Deep Learning** : segmentation sémantique binaire des obstacles inattendus (animaux, rochers, cônes, objets perdus, véhicules atypiques) dans des scènes routières, à partir du dataset **RoadAnomaly** (Lis et al., ICCV 2019).
+# 🚗 RoadAnomaly — Détection et localisation des obstacles routiers
 
-L'objectif est de prédire, pour chaque pixel d'une image, s'il appartient à une **anomalie** (classe 1) ou au **fond** (classe 0), puis de comparer plusieurs architectures : U-Net avec encodeur pré-entraîné, SAM (Segment Anything) adapté à la segmentation sémantique, et DeepLabV3+.
+Projet de **Deep Learning** consacré à la détection d'obstacles inattendus dans des scènes routières. Le système réalise une **segmentation sémantique binaire** : chaque pixel est classé comme appartenant au fond ou à une anomalie (animal, rocher, cône, objet perdu ou véhicule atypique).
 
----
+Ce projet compare trois architectures :
+- **U-Net avec encodeur ResNet18**
+- **SAM ViT-B (Segment Anything Model)**
+- **DeepLabV3+ avec MobileNetV2**
 
-## Sommaire
-
-1. [Dataset](#1-dataset)
-2. [Structure du dépôt](#2-structure-du-dépôt)
-3. [Méthodologie](#3-méthodologie)
-4. [Modèles implémentés](#4-modèles-implémentés)
-5. [Résultats](#5-résultats)
-6. [Analyse critique](#6-analyse-critique)
-7. [Installation et exécution](#7-installation-et-exécution)
-8. [Pistes d'amélioration](#8-pistes-damélioration)
-9. [Références](#9-références)
+> **Meilleur résultat obtenu :** DeepLabV3+ avec un IoU anomalie de 0,6466 et un Dice/F1 de 0,7854.
 
 ---
 
-## 1. Dataset
+## 📌 Sommaire
 
-**RoadAnomaly** contient **60 images** de scènes routières réelles, chacune accompagnée d'une annotation pixel par pixel.
+1. Présentation du projet
+2. Dataset
+3. Structure du dépôt
+4. Méthodologie
+5. Architectures étudiées
+6. Résultats expérimentaux
+7. Visualisations
+8. Analyse critique
+9. Installation et exécution
+10. Perspectives d'amélioration
+11. Références
 
-| Élément | Détail |
+---
+
+## 1. Présentation du projet
+
+L'objectif est de détecter et localiser automatiquement les obstacles inhabituels présents dans des scènes routières.
+
+La segmentation est binaire :
+
+- **Classe 0 :** fond (route, bâtiments, végétation, environnement).
+- **Classe 1 :** anomalie (animal, obstacle, cône, objet perdu, véhicule atypique).
+
+Le système génère un masque de segmentation permettant de visualiser précisément la position des obstacles.
+
+## 2. Dataset
+
+Le projet utilise le dataset **RoadAnomaly**, proposé par Lis et al. (ICCV 2019).
+
+### Caractéristiques
+
+- 60 images de scènes routières réelles.
+- 60 masques d'annotation pixel par pixel.
+- Images au format WebP.
+- Masques au format PNG.
+- Valeur 0 : fond.
+- Valeur 2 : anomalie.
+
+### Répartition par catégorie
+
+| Catégorie | Nombre d'images |
+|---|---:|
+| Animals | 31 |
+| Obstacles | 15 |
+| Cones | 8 |
+| Lost | 3 |
+| Vehicle | 3 |
+| **Total** | **60** |
+
+Le dataset présente un déséquilibre entre les catégories et entre les pixels du fond et ceux des anomalies.
+
+### Prétraitement
+
+Les opérations réalisées sont :
+
+- Vérification de la correspondance entre images et masques.
+- Split stratifié par catégorie avec `seed = 42`.
+- Redimensionnement des images et des masques.
+- Binarisation des masques (`masque == 2`).
+- Normalisation ImageNet.
+- Augmentation des données : flip horizontal, luminosité et contraste.
+
+Le split original comprend :
+- 41 images d'entraînement.
+- 7 images de validation.
+- 12 images de test.
+
+Un dataset augmenté `NewData` est également utilisé :
+- 2 234 images train.
+- 32 images validation.
+- 60 images test.
+
+## 3. Structure du dépôt
+
+```text
+RoadAnomaly/
+│
+├── DATA.zip
+├── README.md
+├── Data_preprocessing.ipynb
+├── Détection des obstacles SAM_FUNet.ipynb
+├── localisation des obstacles.ipynb
+├── detection.png
+└── localisation.png
+```
+
+### Description des fichiers
+
+| Fichier | Description |
 |---|---|
-| Images | `frames/<nom>.webp` |
-| Masques | `frames/<nom>.labels/labels_semantic.png` |
-| Codage du masque | `0` = fond, `2` = anomalie |
-| Correspondance image/masque | 60/60, aucune image sans masque |
+| `DATA.zip` | Dataset utilisé dans le projet |
+| `Data_preprocessing.ipynb` | Prétraitement et préparation des données |
+| `Détection des obstacles SAM_FUNet.ipynb` | Entraînement et comparaison U-Net et SAM |
+| `localisation des obstacles.ipynb` | Entraînement et évaluation DeepLabV3+ |
+| `detection.png` | Visualisation des résultats de détection |
+| `localisation.png` | Visualisation des résultats de localisation |
 
-Les catégories sont extraites du préfixe du nom de fichier (`animals03_...` → `animals`) :
+## 4. Méthodologie
 
-| Catégorie | Images |
+### 4.1 Prétraitement des données
+
+Le prétraitement comprend :
+
+1. Chargement des images et des masques.
+2. Vérification des annotations.
+3. Séparation stratifiée des données.
+4. Redimensionnement.
+5. Binarisation des masques.
+6. Normalisation ImageNet.
+7. Augmentation des données d'entraînement.
+
+### 4.2 Fonctions de perte
+
+Pour traiter le déséquilibre des classes, plusieurs fonctions de perte sont utilisées :
+
+- **U-Net et SAM :** Cross Entropy pondérée + Dice Loss.
+- **DeepLabV3+ :** BCE pondérée + Dice Loss.
+
+### 4.3 Métriques d'évaluation
+
+Les performances sont évaluées avec :
+
+| Métrique | Description |
 |---|---|
-| animals | 31 |
-| obstacles | 15 |
-| cones | 8 |
-| lost | 3 |
-| vehicle | 3 |
+| IoU | Intersection over Union |
+| Dice / F1 | Recouvrement entre prédiction et vérité terrain |
+| Précision | Proportion des prédictions positives correctes |
+| Rappel | Proportion des anomalies détectées |
+| mIoU | Moyenne des IoU des deux classes |
+| Spécificité | Capacité à reconnaître le fond |
+| Accuracy | Exactitude globale au niveau pixel |
 
-Le dataset est **très petit** et **déséquilibré** (plus de la moitié des images sont des animaux). Au niveau pixel, les anomalies représentent environ **19 %** des pixels du jeu d'entraînement augmenté, le fond domine donc largement.
+## 5. Architectures étudiées
 
----
+### 5.1 U-Net avec ResNet18
 
-## 2. Structure du dépôt
+- Architecture : U-Net.
+- Encodeur : ResNet18 pré-entraîné sur ImageNet.
+- Nombre de paramètres : 14,33 millions.
+- Résolution : 512 × 512.
+- Optimiseur : AdamW.
+- Learning rate : `1e-4`.
+- Entraînement : 2 époques.
 
-```
-.
-├── Data_preprocessing.ipynb                  # Exploration, split stratifié, Dataset PyTorch
-├── Détection_des_obstacles_SAM_FUNet.ipynb   # Entraînement et comparaison U-Net ResNet18 vs SAM
-├── localisation_des_obstacles.ipynb          # DeepLabV3+ MobileNetV2 + optimisation du seuil
-└── README.md
-```
+**Avantage :** les connexions de saut permettent de conserver les détails spatiaux et de localiser les petits obstacles.
 
-Les données et les modèles sont stockés sur Google Drive :
+### 5.2 SAM ViT-B
 
-```
-MyDrive/
-├── RoadAnomaly/
-│   ├── frames/                 # Dataset original (60 images + masques)
-│   └── splits.json             # Répartition train/val/test sauvegardée
-├── NewData/                    # Dataset augmenté utilisé pour l'entraînement
-│   ├── train/frames/           # 2 234 images (augmentations)
-│   ├── val/frames/             # 32 images
-│   └── test/frames/            # 60 images
-└── NewData_Models/
-    ├── funet_best.pth
-    ├── sam_best.pth
-    ├── comparaison_modeles_test.csv
-    └── DSO_Models_FAST/
-        ├── best_deeplab.pth
-        └── resultats_DSO_DeepLabV3Plus.csv
-```
+- Encodeur : SAM ViT-B gelé.
+- Décodeur convolutionnel entraîné.
+- Nombre total de paramètres : 94,12 millions.
+- Paramètres entraînables : 4,45 millions.
+- Résolution : 1024 × 1024 pour l'entrée de l'encodeur.
+- Optimiseur : AdamW.
+- Learning rate : `1e-3`.
+- Entraînement : 15 époques.
 
----
+**Avantage :** exploiter les représentations visuelles générales apprises par Segment Anything.
 
-## 3. Méthodologie
+### 5.3 DeepLabV3+ avec MobileNetV2
 
-### 3.1 Prétraitement (`Data_preprocessing.ipynb`)
+- Architecture : DeepLabV3+.
+- Encodeur : MobileNetV2 pré-entraîné.
+- Résolution : 256 × 256.
+- Optimiseur : AdamW.
+- Learning rate : `3e-4`.
+- Weight decay : `1e-4`.
+- Entraînement : 15 époques.
+- Scheduler : Cosine.
+- Seuil optimal de segmentation : `0.65`.
 
-- Vérification de la correspondance entre chaque image et son masque.
-- **Split stratifié par catégorie** (seed = 42) plutôt qu'un `train_test_split` aléatoire, pour garantir que chaque catégorie rare apparaisse en test :
-  - catégories de 3 images ou moins : 1 test, le reste en train ;
-  - autres catégories : environ 20 % test, 15 % validation, le reste en train.
-- Résultat : **41 train / 7 validation / 12 test**.
-- Redimensionnement (bilinéaire pour l'image, plus proche voisin pour le masque, afin de ne pas créer de valeurs intermédiaires).
-- Binarisation du masque : `anomalie = (masque == 2)`.
-- Normalisation ImageNet (moyenne `[0.485, 0.456, 0.406]`, écart-type `[0.229, 0.224, 0.225]`), cohérente avec les encodeurs pré-entraînés.
-- Augmentations à la volée sur le train : flip horizontal, variation de luminosité et de contraste.
-- Sauvegarde des splits dans `splits.json` pour la reproductibilité.
+**Avantage :** le module ASPP exploite le contexte à plusieurs échelles pour améliorer la localisation des anomalies.
 
-### 3.2 Dataset augmenté (`NewData`)
+## 6. Résultats expérimentaux
 
-Les modèles sont entraînés sur une version augmentée du dataset (`NewData`), contenant 2 234 images d'entraînement (fichiers `*_aug_XXXX.png`), 32 images de validation et 60 images de test (fichiers `*_patch_i_j.png`). Les masques y sont en 512 × 512 avec les valeurs `{0, 2}`.
+L'évaluation est réalisée sur 60 images de test avec un GPU Tesla T4.
 
-> **À compléter :** le notebook générant `NewData` (augmentations et découpage en patches) n'est pas inclus dans ce dépôt. Il faut l'ajouter et préciser qu'il est appliqué **après** le split, afin de garantir l'absence de fuite entre train et test.
+### 6.1 Comparaison des modèles
 
-### 3.3 Fonction de perte
+| Modèle | IoU anomalie | Dice / F1 | Précision | Rappel | Accuracy |
+|---|---:|---:|---:|---:|---:|
+| U-Net ResNet18 | 0.6096 | 0.7575 | 0.7179 | 0.8016 | 0.9247 |
+| SAM ViT-B | 0.5138 | 0.6789 | 0.7175 | 0.6441 | 0.9107 |
+| **DeepLabV3+** | **0.6466** | **0.7854** | **0.7626** | **0.8095** | **0.9352** |
 
-Le déséquilibre fond/anomalie est traité par une perte combinée :
+### 6.2 Résultats complémentaires
 
-- **U-Net et SAM** : `CrossEntropy` pondérée (poids `[1, 5]`) + `Dice Loss` ;
-- **DeepLabV3+** : `0,5 × BCE pondérée` (poids positif calculé sur le train, plafonné à 5, ici 4,30) `+ 0,5 × Dice Loss`.
+| Modèle | mIoU | Spécificité | Inférence |
+|---|---:|---:|---:|
+| U-Net ResNet18 | 0.7622 | 0.9459 | 27.13 ms/image |
+| SAM ViT-B | 0.7076 | 0.9564 | 520.83 ms/image |
 
-La Dice Loss optimise directement le recouvrement de la classe minoritaire, là où l'entropie croisée seule pousserait le modèle à tout prédire en fond.
+### 6.3 Interprétation
 
-### 3.4 Métriques
+- **DeepLabV3+** obtient les meilleurs résultats globaux.
+- **U-Net** présente un bon rappel et une vitesse d'inférence intéressante.
+- **SAM** est plus lent et moins performant dans cette configuration expérimentale.
 
-Toutes les métriques sont calculées **au niveau pixel** pour la classe anomalie, en accumulant la matrice de confusion sur l'ensemble du jeu de test :
+Les protocoles d'entraînement étant différents, cette comparaison reste indicative.
 
-| Métrique | Formule |
-|---|---|
-| Précision | TP / (TP + FP) |
-| Rappel | TP / (TP + FN) |
-| F1 / Dice | 2TP / (2TP + FP + FN) |
-| IoU anomalie | TP / (TP + FP + FN) |
-| mIoU | moyenne des IoU fond et anomalie |
-| Spécificité | TN / (TN + FP) |
-| Pixel accuracy | (TP + TN) / total |
+## 7. Visualisations
 
-L'IoU et le Dice de la classe anomalie sont les métriques principales : la pixel accuracy est trompeuse ici, car prédire « fond » partout donnerait déjà environ 80 %.
+### 7.1 Résultats de détection
 
----
+![Résultats de détection des obstacles](detection.png)
 
-## 4. Modèles implémentés
+*Figure 1 — Visualisation de la détection des obstacles routiers.*
 
-### 4.1 U-Net avec encodeur ResNet18 (« F-UNet simplifié »)
+### 7.2 Résultats de localisation
 
-- `segmentation_models_pytorch.Unet`, encodeur ResNet18 pré-entraîné sur ImageNet, 14,33 M paramètres.
-- **Justification :** le U-Net est l'architecture de référence en segmentation ; ses *skip connections* conservent les détails spatiaux fins, utiles pour les petits obstacles. Le transfer learning depuis ImageNet compense la petite taille du dataset.
-- Entrée 512 × 512, 2 époques, AdamW (lr = 1e-4), précision mixte.
+![Résultats de localisation des obstacles](localisation.png)
 
-### 4.2 SAM ViT-B avec décodeur sémantique
+*Figure 2 — Visualisation de la localisation des obstacles routiers.*
 
-- Encodeur d'image de **SAM ViT-B gelé** (checkpoint `sam_vit_b_01ec64.pth`), entrée redimensionnée en 1024 × 1024.
-- Décodeur convolutionnel léger entraîné de zéro (features 256 × 64 × 64 → masque 512 × 512).
-- 94,12 M paramètres au total, dont **4,45 M entraînables**.
-- **Justification :** SAM a été pré-entraîné sur plus d'un milliard de masques et produit des représentations génériques de « ce qu'est un objet », ce qui est pertinent pour détecter des objets inconnus. On évalue ici si ces features suffisent sans prompt.
-- 15 époques, AdamW (lr = 1e-3).
+## 8. Analyse critique
 
-### 4.3 DeepLabV3+ avec encodeur MobileNetV2
+DeepLabV3+ obtient les meilleures performances dans les expériences réalisées, notamment grâce à son contexte multi-échelle et à l'optimisation du seuil de segmentation.
 
-- `smp.DeepLabV3Plus`, encodeur MobileNetV2 pré-entraîné, sortie à 1 canal (logit anomalie).
-- **Justification :** le module ASPP (convolutions dilatées à plusieurs taux) capte le contexte à plusieurs échelles, ce qui aide à distinguer un objet anormal de la route qui l'entoure, et MobileNetV2 garde le modèle léger.
-- Entrée 256 × 256, 15 époques, AdamW (lr = 3e-4, weight decay 1e-4), scheduler cosinus.
-- Sélection du checkpoint sur le Dice de validation.
-- **Optimisation du seuil** de probabilité sur la validation (0,05 → 0,95, pas de 0,01) : seuil optimal **0,65**, appliqué ensuite au test sans le réajuster.
+U-Net reste une solution intéressante grâce à sa rapidité et à son bon rappel.
 
----
+SAM présente des limites dans cette application : la segmentation générale d'objets ne permet pas nécessairement de distinguer les objets anormaux des objets habituels dans une scène routière.
 
-## 5. Résultats
+### Limites du projet
 
-Évaluation sur le jeu de test (**60 images**), GPU Tesla T4.
+- Taille réduite du dataset original.
+- Déséquilibre des catégories.
+- Différences entre les protocoles expérimentaux.
+- Jeu de validation limité.
+- Difficulté à détecter des anomalies réellement inédites.
 
-| Modèle | Résolution | Images train | Époques | IoU anomalie | Dice / F1 | Précision | Rappel | Accuracy |
-|---|---|---|---|---|---|---|---|---|
-| U-Net ResNet18 | 512 | 1 200 | 2 | 0,6096 | 0,7575 | 0,7179 | 0,8016 | 0,9247 |
-| SAM ViT-B (encodeur gelé) | 512 | 1 200 | 15 | 0,5138 | 0,6789 | 0,7175 | 0,6441 | 0,9107 |
-| **DeepLabV3+ MobileNetV2** | 256 | 800 | 15 | **0,6466** | **0,7854** | **0,7626** | **0,8095** | **0,9352** |
+## 9. Installation et exécution
 
-Compléments pour U-Net et SAM :
+Le projet est conçu pour fonctionner avec **Google Colab et un GPU**.
 
-| Modèle | mIoU | Spécificité | Inférence (ms/image) | Paramètres (M) |
-|---|---|---|---|---|
-| U-Net ResNet18 | 0,7622 | 0,9459 | 27,13 | 14,33 |
-| SAM ViT-B | 0,7076 | 0,9564 | 520,83 | 94,12 (4,45 entraînables) |
-
-Les visualisations (image, masque réel, carte de probabilité, prédiction, superpositions) sont générées dans les sections « Visualisation » des notebooks.
-
-<!-- Ajouter ici quelques figures exportées, par exemple :
-![Prédictions DeepLabV3+](figures/deeplab_predictions.png)
--->
-
----
-
-## 6. Analyse critique
-
-**DeepLabV3+ obtient les meilleurs résultats** sur toutes les métriques (IoU 0,647, Dice 0,785), malgré une résolution plus faible et moins d'images d'entraînement. Deux éléments expliquent probablement cet écart : le contexte multi-échelle de l'ASPP, et l'optimisation du seuil sur la validation, dont les autres modèles ne bénéficient pas (ils utilisent un `argmax`).
-
-**Le U-Net ResNet18 est très compétitif** compte tenu de ses 2 seules époques : rappel élevé (0,80) et inférence rapide (27 ms/image). Avec un entraînement plus long, il pourrait rattraper DeepLabV3+.
-
-**SAM est le moins performant** et de loin le plus lent (environ 19 fois plus lent que le U-Net). Son encodeur gelé produit de bonnes frontières d'objets, mais ne sait pas ce qui est « anormal » sur une route : il segmente des objets, pas des anomalies. Son rappel plus faible (0,64) indique de nombreux obstacles manqués. La courbe de validation est instable (val loss entre 0,63 et 0,79) alors que la train loss baisse continuellement, signe de sur-apprentissage du décodeur.
-
-**Limites de la comparaison :**
-
-- Les protocoles diffèrent (résolution 512 vs 256, 1 200 vs 800 images, 2 vs 15 époques, seuil optimisé ou non), la comparaison n'est donc qu'indicative.
-- La validation ne compte que 32 images : le choix du checkpoint et du seuil est bruité.
-- Le test ne contient que 60 images issues d'un dataset original de 60 photos : les résultats ont une forte variance et peu de valeur statistique par catégorie.
-- Les métriques pixel-level favorisent les grands objets ; un petit animal manqué pèse peu dans l'IoU global.
-- La définition d'« anomalie » est apprise de manière supervisée : le modèle reconnaît les types d'obstacles vus en entraînement, sans garantie sur des objets réellement inédits (contrairement à l'approche par resynthèse de Lis et al.).
-
----
-
-## 7. Installation et exécution
-
-Les notebooks sont conçus pour **Google Colab avec GPU** (Exécution → Modifier le type d'exécution → GPU).
-
-### Dépendances
+### 9.1 Installation des dépendances
 
 ```bash
 pip install torch torchvision segmentation-models-pytorch opencv-python-headless \
-            pillow numpy pandas matplotlib scikit-learn tqdm
+pillow numpy pandas matplotlib scikit-learn tqdm
+
 pip install git+https://github.com/facebookresearch/segment-anything.git
 ```
 
-Checkpoint SAM ViT-B :
+### 9.2 Télécharger le checkpoint SAM
 
 ```bash
 wget https://dl.fbaipublicfiles.com/segment_anything/sam_vit_b_01ec64.pth
 ```
 
-### Ordre d'exécution
+### 9.3 Ordre d'exécution
 
-1. Placer le dataset RoadAnomaly dans `MyDrive/RoadAnomaly/frames/`.
-2. Exécuter `Data_preprocessing.ipynb` (split et `splits.json`).
-3. Générer le dataset augmenté `MyDrive/NewData/` (voir section 3.2).
-4. Exécuter `Détection_des_obstacles_SAM_FUNet.ipynb` (U-Net et SAM).
-5. Exécuter `localisation_des_obstacles.ipynb` (DeepLabV3+).
+1. Décompresser `DATA.zip`.
+2. Exécuter `Data_preprocessing.ipynb`.
+3. Générer le dataset augmenté `NewData`.
+4. Exécuter `Détection des obstacles SAM_FUNet.ipynb`.
+5. Exécuter `localisation des obstacles.ipynb`.
 
-Tous les notebooks fixent `SEED = 42` pour la reproductibilité. Si les chemins Drive diffèrent, modifier `DATASET_PATH` ou `DATA_ROOT` en début de notebook.
+Les notebooks utilisent `SEED = 42` pour améliorer la reproductibilité.
 
----
+## 10. Perspectives d'amélioration
 
-## 8. Pistes d'amélioration
+- Uniformiser les protocoles d'entraînement.
+- Augmenter le nombre d'époques de U-Net.
+- Effectuer un fine-tuning partiel de SAM.
+- Utiliser une validation croisée.
+- Ajouter des métriques par catégorie.
+- Tester des approches non supervisées.
+- Évaluer les modèles sur Fishyscapes et Lost and Found.
+- Améliorer la détection des petits obstacles.
 
-- **Protocole unifié** : même résolution, même sous-ensemble d'entraînement, même nombre d'époques et seuil optimisé pour les trois modèles.
-- **Entraîner le U-Net plus longtemps** (15 époques au moins) avec early stopping.
-- **Fine-tuning partiel de SAM** (derniers blocs du ViT, ou adaptateurs type LoRA) plutôt qu'un encodeur entièrement gelé.
-- **Validation croisée** (k-fold par catégorie) pour obtenir des métriques plus fiables sur un si petit dataset.
-- **Métriques par catégorie et par instance** (objets détectés vs manqués), plus représentatives de la sécurité routière que l'IoU global.
-- **Autoencodeur** entraîné à reconstruire les scènes, l'erreur de reconstruction servant de carte d'anomalie, comme approche non supervisée complémentaire.
-- **Évaluation hors distribution** sur d'autres benchmarks (Fishyscapes, Lost and Found, SegmentMeIfYouCan).
-- Corriger la fonction `visualize_batch_predictions` du notebook SAM/U-Net : l'indice de ligne `i // 4` fait que plusieurs images s'écrasent sur la même ligne, seules 5 images s'affichent réellement.
+## 11. Références
 
----
-
-## 9. Références
-
-- Lis, K., Nakka, K., Fua, P., & Salzmann, M. (2019). *Detecting the Unexpected via Image Resynthesis*. ICCV.
-- Ronneberger, O., Fischer, P., & Brox, T. (2015). *U-Net: Convolutional Networks for Biomedical Image Segmentation*. MICCAI.
-- Chen, L.-C. et al. (2018). *Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation* (DeepLabV3+). ECCV.
-- Kirillov, A. et al. (2023). *Segment Anything*. ICCV.
-- Iakubovskii, P. *Segmentation Models PyTorch*. https://github.com/qubvel/segmentation_models_pytorch
+1. Lis, K., Nakka, K., Fua, P., & Salzmann, M. (2019). *Detecting the Unexpected via Image Resynthesis*. ICCV.
+2. Ronneberger, O., Fischer, P., & Brox, T. (2015). *U-Net: Convolutional Networks for Biomedical Image Segmentation*. MICCAI.
+3. Chen, L.-C. et al. (2018). *Encoder-Decoder with Atrous Separable Convolution for Semantic Image Segmentation*. ECCV.
+4. Kirillov, A. et al. (2023). *Segment Anything*. ICCV.
+5. [Segmentation Models PyTorch](https://github.com/qubvel/segmentation_models_pytorch).
 
 ---
+
+**Projet réalisé dans le cadre du module Deep Learning.**
